@@ -1,0 +1,250 @@
+@startuml
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+skinparam ArrowColor #222222
+skinparam backgroundColor white
+skinparam ClassBackgroundColor #f0f0f0
+skinparam ClassBorderColor #555555
+skinparam InterfaceBackgroundColor #B4DAF3
+skinparam InterfaceBorderColor #555555
+skinparam NoteBackgroundColor #FFE8B6
+skinparam NoteBorderColor #FFBF00
+
+title Non-Blocking SMTP-Server with EventLoop Orchestration - Updated Class Diagram
+
+package "Non-Blocking SMTP-Server Application" {
+  class Server {
+    - logger: Logger
+    + {static} main(String[]): void
+  }
+
+  class EventLoop {
+    - socketChannels: ArrayList<SocketChannel>
+    + start(): void
+    - processSelectedKeys(Set<SelectionKey>): void
+    - handleAccept(SelectionKey): void
+    - handleRead(SelectionKey): void
+    - handleWrite(SelectionKey): void
+  }
+
+  class MessageWriter {
+    - OutboundMessages: Queue<ByteBuffer>
+    - clientChannel: SocketChannel
+    - sendBuffer: ByteBuffer
+    + MessageWriter(SocketChannel)
+    + enqueueMessage(String): void
+    + writeToChannel(): void
+    + isEmpty(): boolean
+  }
+
+  class MessageReader {
+    - channel: SocketChannel
+    + MessageReader(SocketChannel)
+    + readFromChannel(): ByteBuffer
+  }
+
+  class Session {
+    - mail: Mail
+    - currentResponseStatus: SMTPResponseStatus
+    - stateMachine: StateMachine
+    - channel: SocketChannel
+    - message: Message
+    - messageProcessor: MessageProcessor
+    + writer: MessageWriter
+    + reader: MessageReader
+    + Session(SocketChannel)
+    + createMail(): void
+    + getMail(): Mail
+    + setMailFrom(String): boolean
+    + setRecipient(String): void
+    + addData(String): void
+    + readBuffer(): void
+    + getMessage(): Message
+    + getState(): SessionState
+    + setState(Event): void
+    + getRemoteAddress(): InetSocketAddress
+    + setCurrentResponseStatus(int): void
+    + setCurrentResponseStatus(SMTPResponseStatus): void
+    + getCurrentResponseStatus(): String
+    + processMessage(): void
+  }
+
+  class Message {
+    + buffer: ByteBuffer
+    + full: boolean
+    + crlfFlag: boolean
+    # strigifiedMessage: String
+    - event: Event
+    + Message(ByteBuffer, boolean)
+    + isFull(): boolean
+    + getMessageAsString(): String
+    + getEvent(): Event
+    + setEvent(Event): void
+  }
+
+  class Mail {
+    - fullStatus: boolean
+    - sender: String
+    - recipients: ArrayList<String>
+    - data: ArrayList<String>
+    + Mail()
+    + getSender(): String
+    + getRecipients(): ArrayList<String>
+    + getData(): ArrayList<String>
+    + setFullStatus(boolean): void
+    + setSender(String): void
+    + addRecipient(String): SMTPResponseStatus
+    + addData(String): SMTPResponseStatus
+    + toString(): String
+  }
+
+  class StateMachine {
+    - currentState: SessionState
+    - transitions: Map<SessionState, Map<Event, SessionState>>
+    + StateMachine()
+    - initializeTransitions(): void
+    + getCurrentState(): SessionState
+    + isDisconnected(): boolean
+    + processEvent(Event): void
+  }
+
+  class MessageProcessor {
+    - logger: Logger
+    - isValidRecipient(String): boolean
+    - isValidEmailAddress(String): boolean
+    - processEvent(Session, Event): void
+    + processMessage(Session): void
+  }
+
+  class FileWriter {
+    - logger: Logger
+    - mailPath: String
+    - mail: Mail
+    + FileWriter(Mail)
+    + saveMails(): void
+  }
+
+  class SmtpParser {
+    + {static} getCommand(String): Event
+    + {static} getArgument(String): String
+  }
+
+  class LoggingUtils {
+    + {static} getLogger(Class<?>): Logger
+  }
+
+  class Configuration {
+    + {static} useConfigFile(String): void
+    + {static} getPort(): int
+    + {static} getRootLogLevel(): Level
+    + {static} getConsoleLogLevel(): Level
+    + {static} isValidRecipient(String): boolean
+    + {static} isValidEmailAddress(String): boolean
+  }
+
+  enum SessionState {
+    INITIAL_STATE
+    WAIT_FOR_HELO
+    WAIT_FOR_MAIL
+    WAIT_FOR_RCPT
+    WAIT_FOR_DATA_COMMAND
+    WAIT_FOR_DATA
+    PROCESSING_DATA
+    COMPLETING_TRANSACTION
+    DISCONNECTED
+  }
+
+  enum Event {
+    CONNECTED, DISCONNECTED
+    HELO_RECEIVED
+    MAIL_RECEIVED
+    RCPT_RECEIVED
+    DATA_COMMAND_RECEIVED
+    DATA_RECEIVED
+    END_OF_DATA_RECEIVED
+    MAIL_PROCESSED
+    HELP_RECEIVED
+    QUIT_RECEIVED
+    ERROR_OCCURRED
+    UNKNOWN_COMMAND
+    TIMEOUT
+  }
+
+  enum SMTPResponseStatus {
+    SYSTEM_STATUS
+    HELP_MESSAGE
+    SERVICE_READY
+    SERVICE_CLOSING
+    ACTION_COMPLETED
+    USER_NOT_LOCAL_WILL_FORWARD
+    CANNOT_VERIFY_WILL_ATTEMPT
+    START_MAIL_INPUT
+    SERVICE_UNAVAILABLE
+    MAILBOX_UNAVAILABLE_BUSY
+    ACTION_ABORTED_LOCAL_ERROR
+    INSUFFICIENT_STORAGE
+    SYNTAX_ERROR_COMMAND
+    SYNTAX_ERROR_PARAMS
+    COMMAND_NOT_IMPLEMENTED
+    BAD_COMMAND_SEQUENCE
+    PARAM_NOT_IMPLEMENTED
+    MAILBOX_UNAVAILABLE
+    USER_NOT_LOCAL_TRY_FORWARD
+    EXCEEDED_STORAGE
+    MAILBOX_NAME_NOT_ALLOWED
+    TRANSACTION_FAILED
+    UNKNOWN
+    DEFAULT
+    - code: int
+    - description: String
+    + getCode(): int
+    + getDescription(): String
+    + toString(SocketChannel): String
+    + {static} getStatusFromCode(int): SMTPResponseStatus
+  }
+
+  ' Change relationship direction - Server creates EventLoop
+  Server ..> EventLoop : creates and starts >
+  Server ..> Configuration : uses >
+
+  ' Relationships with EventLoop as central orchestrator
+  EventLoop -- "0..*" Session : manages >
+  Session o-- "1" Message : contains >
+  Session *-- "1" StateMachine
+  Session *-- "1" Mail
+  Session *-- "1" MessageWriter
+  Session *-- "1" MessageReader
+  Session *-- "1" MessageProcessor
+  Mail -- "0..*" "String" : contains recipients >
+  Mail -- "0..*" "String" : contains data >
+  StateMachine -- "1" SessionState : currentState
+  StateMachine -- "0..*" Event : transitions on >
+  MessageProcessor ..> SmtpParser : uses >
+  MessageProcessor ..> LoggingUtils : uses >
+  FileWriter ..> Mail : writes >
+  FileWriter ..> LoggingUtils : uses >
+  Server ..> LoggingUtils : uses >
+
+  ' FileWriter relationship
+  EventLoop ..> FileWriter : creates >
+
+  ' Configuration relationships
+  MessageProcessor ..> Configuration : uses >
+}
+
+note "Server is the application entry point\nthat creates and starts the EventLoop" as N0
+N0 .. Server
+
+note "EventLoop is the central orchestrator\nfor both read and write operations" as N1
+N1 .. EventLoop
+
+note "FileWriter handles writing mail data\nto recipient mailboxes on disk" as N2
+N2 .. FileWriter
+
+note "LoggingUtils provides centralized\nlogging configuration" as N3
+N3 .. LoggingUtils
+
+note "Configuration loads settings from\nXML file and provides validation" as N4
+N4 .. Configuration
+
+@enduml

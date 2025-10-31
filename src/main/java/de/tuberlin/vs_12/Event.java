@@ -1,0 +1,17 @@
+package de.tuberlin.vs_12;
+
+public enum Event {
+      CONNECTED, DISCONNECTED,
+      HELO_RECEIVED,
+      MAIL_RECEIVED,
+      RCPT_RECEIVED,
+      DATA_COMMAND_RECEIVED,
+      DATA_RECEIVED,
+      END_OF_DATA_RECEIVED,
+      MAIL_PROCESSED,
+      HELP_RECEIVED,
+      QUIT_RECEIVED,
+      ERROR_OCCURRED,
+      UNKNOWN_COMMAND,
+      TIMEOUT;
+  }

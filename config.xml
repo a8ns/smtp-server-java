@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<config>
+    <server>
+        <port>9999</port>
+    </server>
+    <logging>
+        <rootLevel>INFO</rootLevel>
+        <consoleLevel>ALL</consoleLevel>
+        <logPath>.</logPath>
+    </logging>
+    <recipients>
+        <recipient>abc@def.edu</recipient>
+        <recipient>ghi@jkl.com</recipient>
+        <recipient>nmo@pqr.gov</recipient>
+        <recipient>stu@vwx.de</recipient>
+    </recipients>
+</config>

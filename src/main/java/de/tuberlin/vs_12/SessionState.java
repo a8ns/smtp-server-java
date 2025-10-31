@@ -1,0 +1,13 @@
+package de.tuberlin.vs_12;
+
+public enum SessionState {
+    INITIAL_STATE,
+    WAIT_FOR_HELO,
+    WAIT_FOR_MAIL,
+    WAIT_FOR_RCPT,
+    WAIT_FOR_DATA_COMMAND,
+    WAIT_FOR_DATA,
+    PROCESSING_DATA,
+    COMPLETING_TRANSACTION,
+    DISCONNECTED;
+}

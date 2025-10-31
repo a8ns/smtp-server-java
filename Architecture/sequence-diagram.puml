@@ -1,0 +1,177 @@
+@startuml
+skinparam backgroundColor white
+skinparam SequenceGroupBorderColor #555555
+skinparam SequenceGroupBackgroundColor #f0f0f0
+skinparam ParticipantBackgroundColor #f0f0f0
+skinparam ParticipantBorderColor #555555
+skinparam NoteBackgroundColor #FFE8B6
+skinparam NoteBorderColor #FFBF00
+
+title Non-Blocking SMTP-Server - Sequence Diagram
+
+actor "SMTP Client" as Client
+participant "Server" as Server
+participant "EventLoop" as EventLoop
+participant "Session" as Session
+participant "StateMachine" as StateMachine
+participant "MessageReader" as MessageReader
+participant "MessageProcessor" as MessageProcessor
+participant "MessageWriter" as MessageWriter
+participant "Mail" as Mail
+participant "FileWriter" as FileWriter
+
+== Application Startup ==
+
+Server -> Configuration: useConfigFile("./config.xml")
+activate Server
+Server -> EventLoop: new EventLoop()
+Server -> EventLoop: start()
+activate EventLoop
+EventLoop -> EventLoop: Selector.open()
+EventLoop -> EventLoop: ServerSocketChannel.open()
+EventLoop -> EventLoop: serverSocketChannel.register(selector, OP_ACCEPT)
+EventLoop -> Server: return
+deactivate Server
+
+== Client Connection ==
+
+EventLoop -> EventLoop: selector.select()
+EventLoop -> EventLoop: selector.selectedKeys()
+Client -> EventLoop: connect()
+EventLoop -> EventLoop: key.isAcceptable()
+EventLoop -> Session: new Session(socketChannel)
+activate Session
+Session -> StateMachine: new StateMachine()
+activate StateMachine
+StateMachine -> StateMachine: initializeTransitions()
+StateMachine -> Session: return
+deactivate StateMachine
+Session -> MessageWriter: new MessageWriter(socketChannel)
+Session -> MessageReader: new MessageReader(socketChannel)
+Session -> Mail: new Mail()
+Session -> Session: setState(Event.CONNECTED)
+Session -> Session: writer.enqueueMessage(SMTPResponseStatus.SERVICE_READY)
+Session -> EventLoop: return
+deactivate Session
+EventLoop -> EventLoop: client.register(selector, OP_READ | OP_WRITE, session)
+
+== SMTP Handshake (HELO) ==
+
+Client -> EventLoop: send("HELO client.example.com")
+EventLoop -> EventLoop: key.isReadable()
+EventLoop -> Session: readBuffer()
+activate Session
+Session -> Session.Message: buffer.position() == 0
+Session -> Session.Message: channel.read(message.buffer)
+Session -> Session.Message: check for CRLF
+Session -> Session.Message: message.setEvent(SmtpParser.getCommand())
+Session -> SmtpParser: getCommand("HELO client.example.com")
+SmtpParser -> Session: return Event.HELO_RECEIVED
+Session -> Session: getMessage().isFull()
+Session -> Session: processMessage()
+Session -> MessageProcessor: processMessage(this)
+activate MessageProcessor
+MessageProcessor -> SmtpParser: getArgument(message.getMessageAsString())
+MessageProcessor -> Session: setState(Event.HELO_RECEIVED)
+activate StateMachine
+StateMachine -> StateMachine: transitions.get(currentState).get(event)
+StateMachine -> StateMachine: currentState = WAIT_FOR_MAIL
+StateMachine -> Session: return
+deactivate StateMachine
+MessageProcessor -> Session: setCurrentResponseStatus(SMTPResponseStatus.ACTION_COMPLETED)
+MessageProcessor -> Session: return
+deactivate MessageProcessor
+Session -> Session: writer.enqueueMessage(getCurrentResponseStatus())
+Session -> EventLoop: return
+deactivate Session
+EventLoop -> EventLoop: key.interestOps(OP_READ | OP_WRITE)
+
+== Write Response ==
+
+EventLoop -> EventLoop: key.isWritable()
+EventLoop -> Session: writer.writeToChannel()
+activate Session
+activate MessageWriter
+MessageWriter -> MessageWriter: sendBuffer.put(message)
+MessageWriter -> MessageWriter: sendBuffer.flip()
+MessageWriter -> MessageWriter: clientChannel.write(sendBuffer)
+MessageWriter -> MessageWriter: sendBuffer.compact()
+MessageWriter -> Session: return
+deactivate MessageWriter
+Session -> EventLoop: return
+deactivate Session
+EventLoop -> EventLoop: if(writer.isEmpty()) key.interestOps(~OP_WRITE)
+
+== SMTP Mail Transaction (MAIL FROM, RCPT TO, DATA) ==
+note over Client, EventLoop: Following similar patterns for MAIL FROM, RCPT TO commands
+
+Client -> EventLoop: send("MAIL FROM:<sender@example.com>")
+EventLoop -> Session: readBuffer(), processMessage()
+Session -> MessageProcessor: processMessage(this)
+MessageProcessor -> Session: setState(Event.MAIL_RECEIVED)
+MessageProcessor -> Mail: setSender("sender@example.com")
+MessageProcessor -> Session: setCurrentResponseStatus(SMTPResponseStatus.ACTION_COMPLETED)
+
+Client -> EventLoop: send("RCPT TO:<recipient@example.com>")
+EventLoop -> Session: readBuffer(), processMessage()
+Session -> MessageProcessor: processMessage(this)
+MessageProcessor -> Session: setState(Event.RCPT_RECEIVED)
+MessageProcessor -> Mail: addRecipient("recipient@example.com")
+MessageProcessor -> Session: setCurrentResponseStatus(SMTPResponseStatus.ACTION_COMPLETED)
+
+Client -> EventLoop: send("DATA")
+EventLoop -> Session: readBuffer(), processMessage()
+Session -> MessageProcessor: processMessage(this)
+MessageProcessor -> Session: setState(Event.DATA_COMMAND_RECEIVED)
+MessageProcessor -> Session: setCurrentResponseStatus(SMTPResponseStatus.START_MAIL_INPUT)
+
+== Email Data Transmission ==
+
+Client -> EventLoop: send("From: sender@example.com\r\nTo: recipient@example.com\r\nSubject: Test\r\n\r\nHello, this is a test message.\r\n.")
+EventLoop -> Session: readBuffer()
+Session -> Session: message.setEvent(Event.END_OF_DATA_RECEIVED)
+Session -> Session: processMessage()
+Session -> MessageProcessor: processMessage(this)
+MessageProcessor -> Session: setState(Event.END_OF_DATA_RECEIVED)
+activate StateMachine
+StateMachine -> StateMachine: currentState = COMPLETING_TRANSACTION
+StateMachine -> Session: return
+deactivate StateMachine
+MessageProcessor -> Session: setCurrentResponseStatus(SMTPResponseStatus.ACTION_COMPLETED)
+Session -> Mail: addData(message.getMessageAsString())
+
+== Mail Processing and Storage ==
+
+EventLoop -> EventLoop: if(session.getState() == COMPLETING_TRANSACTION)
+EventLoop -> FileWriter: new FileWriter(session.getMail())
+activate FileWriter
+EventLoop -> FileWriter: saveMails()
+FileWriter -> FileWriter: createMailboxDirectories()
+FileWriter -> FileWriter: generateUniqueFilename()
+FileWriter -> FileWriter: write mail data to file
+FileWriter -> EventLoop: return
+deactivate FileWriter
+EventLoop -> Session: setState(Event.MAIL_PROCESSED)
+activate Session
+activate StateMachine
+StateMachine -> StateMachine: currentState = INITIAL_STATE
+StateMachine -> Session: return
+deactivate StateMachine
+Session -> EventLoop: return
+deactivate Session
+
+== Client Disconnection ==
+
+Client -> EventLoop: send("QUIT")
+EventLoop -> Session: readBuffer(), processMessage()
+Session -> MessageProcessor: processMessage(this)
+MessageProcessor -> Session: setState(Event.QUIT_RECEIVED)
+activate StateMachine
+StateMachine -> StateMachine: currentState = DISCONNECTED
+StateMachine -> Session: return
+deactivate StateMachine
+MessageProcessor -> Session: setCurrentResponseStatus(SMTPResponseStatus.SERVICE_CLOSING)
+EventLoop -> EventLoop: if(session.getState() == DISCONNECTED)
+EventLoop -> EventLoop: key.channel().close()
+
+@enduml
